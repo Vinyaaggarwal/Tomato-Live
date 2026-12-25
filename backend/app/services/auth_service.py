@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.restaurant import MenuItem, Restaurant
@@ -39,6 +40,14 @@ def build_token_for_user(user: User) -> str:
 
 
 async def register_user(db: AsyncSession, payload: RegisterRequest) -> TokenResponse:
+    settings = get_settings()
+    if payload.role == UserRole.ADMIN and not (settings.EVAL_MODE or settings.ENVIRONMENT == "development"):
+        raise AppError(
+            "ADMIN_REGISTRATION_DISABLED",
+            "Self-registration as ADMIN is disabled outside development/evaluation mode",
+            status.HTTP_403_FORBIDDEN,
+        )
+
     existing = await db.execute(select(User).where(User.email == payload.email.lower()))
     if existing.scalar_one_or_none() is not None:
         raise AppError("EMAIL_ALREADY_EXISTS", "An account with this email already exists", status.HTTP_409_CONFLICT)
