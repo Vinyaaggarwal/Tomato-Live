@@ -88,6 +88,15 @@ class InMemoryRedis:
         self._geo[key][str(member)] = (float(lat), float(lng))
         return 1
 
+    async def zrem(self, key: str, *members: str) -> int:
+        removed = 0
+        geo_map = self._geo.get(key, {})
+        for m in members:
+            if str(m) in geo_map:
+                del geo_map[str(m)]
+                removed += 1
+        return removed
+
     async def geosearch(
         self,
         key: str,
@@ -157,6 +166,17 @@ class InMemoryRedis:
 
     async def xack(self, stream: str, group: str, msg_id: str) -> int:
         return 1
+
+    async def xautoclaim(
+        self,
+        name: str,
+        groupname: str,
+        consumername: str,
+        min_idle_time: int,
+        start_id: str = "0-0",
+        count: int | None = None,
+    ) -> tuple[str, list[tuple[str, dict[str, str]]], list[str]]:
+        return ("0-0", [], [])
 
     async def publish(self, channel: str, message: str) -> int:
         queues = self._subscribers.get(channel, [])

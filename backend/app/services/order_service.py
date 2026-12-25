@@ -2,7 +2,7 @@ import hashlib
 import json
 
 from fastapi import status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -352,13 +352,32 @@ async def transition_order_status(
                 assignment.status = "COMPLETED"
                 assignment.completed_at = now
     elif target_status == OrderStatus.CANCELLED:
-        order.cancelled_at = now
+        # Atomically transition to CANCELLED first so concurrent offer acceptance cannot race past it
+        cancel_upd = await db.execute(
+            update(Order)
+            .where(
+                Order.id == order.id,
+                Order.status.in_(list(CANCELLABLE_STATUSES)),
+            )
+            .values(status=OrderStatus.CANCELLED, cancelled_at=now)
+        )
+        if cancel_upd.rowcount == 0:
+            await db.rollback()
+            raise AppError(
+                "CANCELLATION_NOT_ALLOWED",
+                "Order cannot be cancelled in its current state",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        await db.refresh(order)
         if order.assigned_rider_id:
-            rider = (
-                await db.execute(select(Rider).where(Rider.id == order.assigned_rider_id).with_for_update())
-            ).scalar_one_or_none()
-            if rider and rider.active_assignments_count > 0:
-                rider.active_assignments_count -= 1
+            await db.execute(
+                update(Rider)
+                .where(
+                    Rider.id == order.assigned_rider_id,
+                    Rider.active_assignments_count > 0,
+                )
+                .values(active_assignments_count=Rider.active_assignments_count - 1)
+            )
             assignment = (
                 await db.execute(select(Assignment).where(Assignment.order_id == order.id))
             ).scalar_one_or_none()
@@ -394,6 +413,16 @@ async def transition_order_status(
     await db.commit()
     try:
         redis = get_redis()
+        if target_status in {OrderStatus.DELIVERED, OrderStatus.CANCELLED} and order.assigned_rider_id:
+            rider_row = (
+                await db.execute(select(Rider).where(Rider.id == order.assigned_rider_id))
+            ).scalar_one_or_none()
+            if rider_row is not None:
+                await redis.hset(
+                    f"rider:meta:{rider_row.id}",
+                    "active_assignments_count",
+                    str(rider_row.active_assignments_count),
+                )
         await redis.publish(
             f"track:order:{order.id}",
             json.dumps({

@@ -46,6 +46,7 @@ async def publish_pending_outbox_events(db: AsyncSession, redis: aioredis.Redis)
             )
             .order_by(OutboxEvent.created_at.asc())
             .limit(100)
+            .with_for_update(skip_locked=True)
         )
     ).scalars().all()
 
@@ -185,7 +186,9 @@ async def expire_stale_offers(db: AsyncSession, redis: aioredis.Redis) -> int:
     now = utcnow()
     pending_offers = (
         await db.execute(
-            select(RiderOffer).where(RiderOffer.status == OfferStatus.PENDING)
+            select(RiderOffer)
+            .where(RiderOffer.status == OfferStatus.PENDING)
+            .with_for_update()
         )
     ).scalars().all()
 

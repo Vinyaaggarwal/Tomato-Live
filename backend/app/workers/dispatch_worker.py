@@ -3,6 +3,7 @@ import logging
 import signal
 
 import redis.asyncio as aioredis
+from sqlalchemy import text
 
 from app.core.database import dispose_engine, get_session_factory
 from app.core.logging import setup_logging
@@ -19,6 +20,34 @@ from app.services.dispatch_service import (
 logger = logging.getLogger(__name__)
 
 
+async def wait_for_dependencies_and_schema(
+    redis: aioredis.Redis,
+    max_attempts: int = 60,
+    delay_seconds: float = 1.0,
+) -> None:
+    """Block worker startup until PostgreSQL, Alembic schema tables, and Redis are all ready."""
+    session_factory = get_session_factory()
+    for attempt in range(1, max_attempts + 1):
+        try:
+            if hasattr(redis, "ping"):
+                await redis.ping()
+            async with session_factory() as db:
+                await db.execute(text("SELECT 1 FROM outbox_events LIMIT 1"))
+                await db.execute(text("SELECT 1 FROM dispatch_jobs LIMIT 1"))
+                await db.execute(text("SELECT 1 FROM rider_offers LIMIT 1"))
+            logger.info("Dependencies and database schema verified ready on attempt %d", attempt)
+            return
+        except Exception as exc:
+            logger.info(
+                "Waiting for database schema / Redis readiness (attempt %d/%d): %s",
+                attempt,
+                max_attempts,
+                exc.__class__.__name__,
+            )
+            await asyncio.sleep(delay_seconds)
+    raise RuntimeError("Database schema or Redis did not become ready in time")
+
+
 async def ensure_consumer_group(redis: aioredis.Redis) -> None:
     try:
         await redis.xgroup_create(DISPATCH_STREAM_KEY, DISPATCH_GROUP_NAME, id="0", mkstream=True)
@@ -27,21 +56,46 @@ async def ensure_consumer_group(redis: aioredis.Redis) -> None:
             raise
 
 
-async def run_worker_cycle(redis: aioredis.Redis) -> None:
+async def run_worker_cycle(redis: aioredis.Redis) -> int:
+    """Execute one dispatch cycle. Returns number of messages/events processed."""
     session_factory = get_session_factory()
+    work_done = 0
 
     # 1. Publish any unpublished outbox events
     async with session_factory() as db:
-        await publish_pending_outbox_events(db, redis)
+        work_done += await publish_pending_outbox_events(db, redis)
 
-    # 2. Consume messages from Redis Stream
+    # 2. Reclaim any pending (un-ACKed) messages from crashed workers via XAUTOCLAIM
+    try:
+        reclaimed = await redis.xautoclaim(
+            name=DISPATCH_STREAM_KEY,
+            groupname=DISPATCH_GROUP_NAME,
+            consumername="worker-1",
+            min_idle_time=5000,
+            start_id="0-0",
+            count=50,
+        )
+        reclaimed_entries = reclaimed[1] if len(reclaimed) > 1 else []
+    except Exception as exc:
+        logger.debug("XAUTOCLAIM skipped: %s", exc)
+        reclaimed_entries = []
+
+    for msg_id, fields in reclaimed_entries:
+        order_id = fields.get("order_id")
+        if order_id:
+            async with session_factory() as db:
+                await process_dispatch_for_order(db, redis, order_id)
+                work_done += 1
+        await redis.xack(DISPATCH_STREAM_KEY, DISPATCH_GROUP_NAME, msg_id)
+
+    # 3. Consume new messages from Redis Stream (drain up to 100 per cycle)
     try:
         messages = await redis.xreadgroup(
             groupname=DISPATCH_GROUP_NAME,
             consumername="worker-1",
             streams={DISPATCH_STREAM_KEY: ">"},
-            count=20,
-            block=1000,
+            count=100,
+            block=150,
         )
     except Exception as exc:
         logger.warning("Stream read error: %s", exc)
@@ -53,18 +107,22 @@ async def run_worker_cycle(redis: aioredis.Redis) -> None:
             if order_id:
                 async with session_factory() as db:
                     await process_dispatch_for_order(db, redis, order_id)
+                    work_done += 1
             await redis.xack(DISPATCH_STREAM_KEY, DISPATCH_GROUP_NAME, msg_id)
 
-    # 3. Expire timed-out offers and recover pending jobs
+    # 4. Expire timed-out offers and recover pending jobs
     async with session_factory() as db:
-        await expire_stale_offers(db, redis)
+        work_done += await expire_stale_offers(db, redis)
     async with session_factory() as db:
-        await recover_pending_dispatch_jobs(db, redis)
+        work_done += await recover_pending_dispatch_jobs(db, redis)
+
+    return work_done
 
 
 async def main() -> None:
     setup_logging()
     redis = get_redis()
+    await wait_for_dependencies_and_schema(redis)
     await ensure_consumer_group(redis)
 
     stop_event = asyncio.Event()
@@ -79,10 +137,11 @@ async def main() -> None:
     try:
         while not stop_event.is_set():
             try:
-                await run_worker_cycle(redis)
+                work_done = await run_worker_cycle(redis)
             except Exception:
                 logger.exception("Error in dispatch worker cycle")
-            await asyncio.sleep(0.5)
+                work_done = 0
+            await asyncio.sleep(0.05 if work_done > 0 else 0.2)
     finally:
         logger.info("Shutting down dispatch worker gracefully")
         await close_redis()

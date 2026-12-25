@@ -87,15 +87,20 @@ async def find_nearby_online_riders(
         withdist=True,
     )
     eligible: list[tuple[str, float]] = []
+    stale_ids: list[str] = []
     for member, dist_km in raw_results:
         rider_id = member.decode("utf-8") if isinstance(member, bytes) else str(member)
         meta = await redis.hgetall(f"{RIDER_META_PREFIX}{rider_id}")
         if not meta:
+            stale_ids.append(rider_id)
             continue
         last_seen = int(meta.get("last_seen_at", "0"))
         if now_ts - last_seen > settings.RIDER_OFFLINE_SECONDS:
+            stale_ids.append(rider_id)
             continue
         eligible.append((rider_id, float(dist_km)))
+    if stale_ids:
+        await redis.zrem(RIDERS_GEO_KEY, *stale_ids)
     return eligible
 
 
