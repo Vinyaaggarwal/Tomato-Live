@@ -299,7 +299,7 @@ export const AdminAnalytics: React.FC = () => {
           </div>
         </div>
         <div className="bg-white dark:bg-charcoal-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5">
-          <h2 className="font-bold mb-4">Order Status & Delay Reasons</h2>
+          <h2 className="font-bold mb-4">Order Status Distribution</h2>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
@@ -318,6 +318,19 @@ export const AdminAnalytics: React.FC = () => {
                 </Pie>
                 <Tooltip />
               </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+        <div className="bg-white dark:bg-charcoal-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 lg:col-span-2">
+          <h2 className="font-bold mb-4">Delay Reason Distribution</h2>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={analytics?.delay_reasons || []}>
+                <XAxis dataKey="reason" />
+                <YAxis allowDecimals={false} />
+                <Tooltip />
+                <Bar dataKey="count" fill="#FF6B35" radius={[6, 6, 0, 0]} />
+              </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
@@ -422,6 +435,10 @@ export const AdminSimulator: React.FC = () => {
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-charcoal-800">
               <p className="text-xs text-slate-500">Capacity Violations</p>
               <p className="font-bold text-emerald-600">{status?.capacity_violations ?? 0}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-charcoal-800 col-span-2">
+              <p className="text-xs text-slate-500">Avg Dispatch Latency</p>
+              <p className="font-bold">{status?.avg_dispatch_latency_ms ?? 0} ms</p>
             </div>
           </div>
         </div>
