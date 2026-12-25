@@ -165,10 +165,29 @@ Run `python scripts/seed.py` (with backend running) to create demo accounts:
 
 ## Simulation & Testing
 
-### Run Concurrent Load Simulator (100 Riders, 200+ Orders)
+For a detailed code-level explanation of concurrency, locking, outbox, Redis Streams, SSE, and AI grounding, see [WALKTHROUGH.md](WALKTHROUGH.md).
+
+### Run Concurrent Load Simulator (100 Riders, 300 Orders)
 ```bash
-python scripts/simulator.py --riders 100 --restaurants 10 --customers 300 --orders 200
+python scripts/simulator.py --base-url http://localhost:8000 --riders 100 --restaurants 10 --customers 300 --orders 300 --capacity 2 --duration-seconds 30 --timeout-seconds 90
 ```
+
+### Verified Benchmark Results (Local Docker: PostgreSQL 16 + Redis 7 + Independent Worker)
+Configuration: `100` riders (`capacity=2`, `10%` offline), `10` restaurants, `300` customers, `300` orders over `30s` generation window, `5%` simulated offer skip.
+
+| Metric | Before Worker Tuning | After Worker Tuning |
+| :--- | :--- | :--- |
+| Total wall-clock duration | `60s` | `46s` |
+| Total orders created / paid / delivered | `300 / 300 / 300` | `300 / 300 / 300` |
+| Duplicate assignments | `0` | `0` |
+| Capacity violations | `0` | `0` |
+| Avg READY→offer latency | — | `6,428.52 ms` (P95: `11,441.04 ms`) |
+| Avg READY→accept latency | `13,421.64 ms` | `7,010.82 ms` (`-47.8%`) |
+| P95 READY→accept latency | `24,358.37 ms` | `12,641.37 ms` (`-48.1%`) |
+| Max READY→accept latency | `39,158.76 ms` | `23,779.60 ms` (`-39.3%`) |
+| API 5xx error rate | `0.0% (0/3,461)` | `0.0% (0/3,461)` |
+
+*(Note: Cloud deployment verification has not been executed yet; these numbers are from the local Docker Compose PostgreSQL 16 + Redis 7 stack.)*
 
 ### Run Backend Test Suite
 ```bash
