@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     EVAL_MODE: bool = False
     RUN_EMBEDDED_WORKER: bool = False
+    WORKER_POLL_INTERVAL_SECONDS: float = 0.2
 
     # JWT
     JWT_SECRET_KEY: str = "change-me-in-production-super-secret-key"

@@ -56,7 +56,7 @@ async def ensure_consumer_group(redis: aioredis.Redis) -> None:
             raise
 
 
-async def run_worker_cycle(redis: aioredis.Redis) -> int:
+async def run_worker_cycle(redis: aioredis.Redis, include_reclaim: bool = True) -> int:
     """Execute one dispatch cycle. Returns number of messages/events processed."""
     session_factory = get_session_factory()
     work_done = 0
@@ -66,19 +66,21 @@ async def run_worker_cycle(redis: aioredis.Redis) -> int:
         work_done += await publish_pending_outbox_events(db, redis)
 
     # 2. Reclaim any pending (un-ACKed) messages from crashed workers via XAUTOCLAIM
-    try:
-        reclaimed = await redis.xautoclaim(
-            name=DISPATCH_STREAM_KEY,
-            groupname=DISPATCH_GROUP_NAME,
-            consumername="worker-1",
-            min_idle_time=5000,
-            start_id="0-0",
-            count=50,
-        )
-        reclaimed_entries = reclaimed[1] if len(reclaimed) > 1 else []
-    except Exception as exc:
-        logger.debug("XAUTOCLAIM skipped: %s", exc)
-        reclaimed_entries = []
+    reclaimed_entries = []
+    if include_reclaim:
+        try:
+            reclaimed = await redis.xautoclaim(
+                name=DISPATCH_STREAM_KEY,
+                groupname=DISPATCH_GROUP_NAME,
+                consumername="worker-1",
+                min_idle_time=5000,
+                start_id="0-0",
+                count=50,
+            )
+            reclaimed_entries = reclaimed[1] if len(reclaimed) > 1 else []
+        except Exception as exc:
+            logger.debug("XAUTOCLAIM skipped: %s", exc)
+            reclaimed_entries = []
 
     for msg_id, fields in reclaimed_entries:
         order_id = fields.get("order_id")
