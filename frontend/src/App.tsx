@@ -1,10 +1,11 @@
 import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { AuthProvider, getHomeRouteForRole, useAuth } from "./context/AuthContext";
+import { AuthProvider } from "./context/AuthContext";
 import { CartProvider } from "./context/CartContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { ToastProvider } from "./context/ToastContext";
 import { ProtectedRoute } from "./components/ProtectedRoute";
+import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import {
@@ -39,12 +40,6 @@ import {
   AdminSimulator,
 } from "./pages/admin/AdminPages";
 
-const RootRedirect: React.FC = () => {
-  const { user, loading } = useAuth();
-  if (loading) return null;
-  return <Navigate to={user ? getHomeRouteForRole(user.role) : "/login"} replace />;
-};
-
 export const App: React.FC = () => (
   <ThemeProvider>
     <ToastProvider>
@@ -52,7 +47,7 @@ export const App: React.FC = () => (
         <CartProvider>
           <BrowserRouter>
             <Routes>
-              <Route path="/" element={<RootRedirect />} />
+              <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
 
