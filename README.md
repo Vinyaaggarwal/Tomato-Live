@@ -2,11 +2,34 @@
 
 **Tomato Live** is a production-quality, full-stack real-time food delivery, rider dispatch, order management, and live tracking platform designed to handle **50,000+ orders/day**, prevent duplicate rider assignments under concurrency, and stream live delivery updates via Server-Sent Events (SSE).
 
-### Live Deployment URLs
+### Live Deployment URLs & Documentation
 - **Frontend (Vercel):** https://tomato-live-olive.vercel.app
 - **Backend API (Render):** https://tomato-live-4ba6.onrender.com
 - **Swagger / OpenAPI Docs:** https://tomato-live-4ba6.onrender.com/docs
 - **GitHub Repository:** https://github.com/Vinyaaggarwal/Tomato-Live
+- **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
+- **Code Walkthrough:** [WALKTHROUGH.md](WALKTHROUGH.md)
+- **AI Usage Log:** [AI_USAGE_LOG.md](AI_USAGE_LOG.md)
+
+### Problem Statement & Overview
+Tomato Live solves real-time food delivery dispatch at scale: ingesting 5-second rider GPS updates without overloading PostgreSQL, matching `READY` orders to nearby online riders asynchronously, preventing double-assignments and capacity violations under concurrent offer acceptance, streaming live tracking via SSE, verifying raw-body HMAC payment webhooks, and providing grounded AI order support.
+
+### Requirement Compliance Status
+
+| Category | Feature | Status |
+| :--- | :--- | :--- |
+| **M1** | JWT Authentication, 4 Roles (`CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`), RBAC, Error Envelope | **Implemented & Verified** |
+| **M2** | Order State Machine (`PLACED→ACCEPTED→READY→PICKED_UP→DELIVERED`), Cancellation, `Idempotency-Key` | **Implemented & Verified** |
+| **M3** | Rider Location Ingestion (`POST /api/riders/:id/location`), Redis GEO, 60s Offline Exclusion | **Implemented & Verified** |
+| **M4** | Concurrent Async Dispatch (Outbox + Redis Streams + `30s` Offer TTL + Locking + Recovery) | **Implemented & Verified** |
+| **M5** | SSE Real-Time Tracking (`GET /api/orders/:id/track`) + Redis Pub/Sub + Haversine ETA | **Implemented & Verified** |
+| **M6** | Signed & Idempotent Payment Webhook (`HMAC-SHA256` raw body) + Server-Signed Mock Provider | **Implemented & Verified** |
+| **M7** | AI Support (`POST /api/support/ask`) with Groq LLM Tool Calling & Delay Classification | **Implemented & Verified** |
+| **G1 / Eval** | `POST /api/eval/actors` (`EVAL_MODE=true`), OpenAPI `/docs`, Simulator | **Implemented & Verified** |
+| **G2 / UI** | 4 Role-Based React Portals + Landing Page + Leaflet Live Maps + Recharts Analytics | **Implemented & Verified** |
+| **Bonus 1** | Distributed Redis Lua Rate Limiting (`ENABLE_RATE_LIMITING=true`) | **Implemented & Verified Live** |
+| **Bonus 2** | Surge-Aware Dispatch & Radius Expansion (`ENABLE_SURGE_DISPATCH=true`) | **Implemented & Verified Live** |
+| **Bonus 3** | Two-Order Route Batching (`ENABLE_ROUTE_BATCHING=true`) | **Implemented & Verified Live** |
 
 ---
 
@@ -137,6 +160,24 @@ Run `python scripts/seed.py` (with backend running) to create demo accounts:
 
 ---
 
+## Required API Endpoints & Contracts
+
+| Endpoint | Method | Auth / Header | Contract Highlights |
+| :--- | :--- | :--- | :--- |
+| `/api/orders` | `POST` | `CUSTOMER` + `Idempotency-Key` | Returns `{id, status, total, ...}`; `201` created, `200` idempotent replay, `409` payload mismatch |
+| `/api/orders/{id}/status` | `POST` | Role-authorized | Enforces `PLACED→ACCEPTED→READY→PICKED_UP→DELIVERED` & pre-pickup `CANCELLED` |
+| `/api/orders/{id}` | `GET` | Owner / Admin | Enforces ownership (`403` otherwise) |
+| `/api/riders/{id}/location` | `POST` | `RIDER` / `ADMIN` | Body `{lat, lng}` → Redis GEO + TTL hash |
+| `/api/riders/{id}/offers` | `GET` | `RIDER` / `ADMIN` | Returns `{"offers": [{"offer_id", "order_id", ...}]}` |
+| `/api/riders/{id}/offers/{offerId}/accept` | `POST` | `RIDER` / `ADMIN` | Atomic lock + capacity check; `410` if expired, `409` if already assigned |
+| `/api/orders/{id}/track` | `GET` | Owner / Admin (`Bearer` or `?token=`) | `text/event-stream` emitting `snapshot` + `update` events |
+| `/api/payments/webhook` | `POST` | `X-Signature: t=<ts>,v1=<hex>` | `HMAC-SHA256` over `"<ts>.<raw_body>"`; verifies timestamp, amount, and `event_id` |
+| `/api/support/ask` | `POST` | Owner / Admin | Executes `get_order_details`, `get_order_tracking`, `get_order_payment_status`, `get_order_delay_reason` |
+| `/api/eval/actors` | `POST` | `EVAL_MODE=true` | Creates real DB `riders`, `restaurants`, `customers` with JWTs |
+| `/docs` | `GET` | Public | Swagger / OpenAPI 3 documentation |
+
+---
+
 ## Key Architectural Guarantees
 
 ### 1. Order State Machine & Idempotency
@@ -186,33 +227,37 @@ python scripts/simulator.py --base-url http://localhost:8000 --riders 100 --rest
 ### Verified Benchmark Results (Local Docker: PostgreSQL 16 + Redis 7 + Independent Worker)
 Configuration: `100` riders (`capacity=2`, `10%` offline), `10` restaurants, `300` customers, `300` orders over `30s` generation window, `5%` simulated offer skip.
 
-| Metric | Before Worker Tuning | After Worker Tuning |
+| Metric | Baseline (No Bonus Flags) | With All 3 Bonus Flags Enabled |
 | :--- | :--- | :--- |
-| Total wall-clock duration | `60s` | `46s` |
-| Total orders created / paid / delivered | `300 / 300 / 300` | `300 / 300 / 300` |
-| Duplicate assignments | `0` | `0` |
-| Capacity violations | `0` | `0` |
-| Avg READY→offer latency | — | `6,428.52 ms` (P95: `11,441.04 ms`) |
-| Avg READY→accept latency | `13,421.64 ms` | `7,010.82 ms` (`-47.8%`) |
-| P95 READY→accept latency | `24,358.37 ms` | `12,641.37 ms` (`-48.1%`) |
-| Max READY→accept latency | `39,158.76 ms` | `23,779.60 ms` (`-39.3%`) |
-| API 5xx error rate | `0.0% (0/3,461)` | `0.0% (0/3,461)` |
+| Automated test suite | `25/25` passed | **`34/34` passed** (`33` unit/stress + `1` real Postgres+Redis) |
+| Total wall-clock completion time | `46s` | **`78s`** (within 2-min window; cumulative DB) |
+| Total orders created / paid / delivered | `300 / 300 / 300` | **`300 / 300 / 300`** |
+| Duplicate assignments | `0` | **`0`** |
+| Capacity violations | `0` | **`0`** |
+| Avg READY→offer latency | `6,428.52 ms` (P95: `11,441.04 ms`) | `13,721.07 ms` (P95: `28,215.90 ms`) |
+| Avg READY→accept latency | `7,010.82 ms` (P95: `12,641.37 ms`) | `16,246.60 ms` (P95: `35,853.24 ms`) |
+| API 5xx error rate | `0.0% (0/3,461)` | **`0.0% (0/3,562)`** |
 
 *(Note: These numbers are from the local Docker Compose PostgreSQL 16 + Redis 7 + independent worker stack.)*
 
 ### Verified Live Cloud Benchmark (Render Free + Neon PostgreSQL + Upstash Redis TLS + Embedded Worker)
 Configuration: `5` riders (`capacity=2`, `10%` offline), `2` restaurants, `10` customers, `10` orders over `10s` generation window.
 
-| Metric | `poll_interval=15.0s` | `poll_interval=5.0s` |
+| Metric | `poll_interval=15.0s` | `poll_interval=5.0s` (Bonuses Enabled) |
 | :--- | :--- | :--- |
-| Wall-clock duration | `44s` | `45s` |
-| Total orders created / paid / delivered | `10 / 10 / 10` | `10 / 10 / 10` |
-| Duplicate assignments | `0` | `0` |
-| Capacity violations | `0` | `0` |
-| Avg READY→offer latency | `17,425.70 ms` (P95 `23,959.84 ms`) | `11,865.88 ms` (P95 `16,837.85 ms`) |
-| Avg READY→accept latency | `18,221.28 ms` (P95 `24,613.06 ms`) | `14,253.74 ms` (P95 `19,720.73 ms`) |
-| Max READY→accept latency | `26,518.25 ms` | `26,508.01 ms` |
-| API 5xx error rate | `0.0% (0/153)` | `0.0% (0/148)` |
+| Wall-clock completion time | `44s` | **`58s`** |
+| Total orders created / paid / delivered | `10 / 10 / 10` | **`10 / 10 / 10`** |
+| Duplicate assignments | `0` | **`0`** |
+| Capacity violations | `0` | **`0`** |
+| Avg READY→offer latency | `17,425.70 ms` (P95 `23,959.84 ms`) | `18,319.16 ms` (P95 `25,742.31 ms`) |
+| Avg READY→accept latency | `18,221.28 ms` (P95 `24,613.06 ms`) | `19,328.33 ms` (P95 `27,066.06 ms`) |
+| Max READY→accept latency | `26,518.25 ms` | `28,749.80 ms` |
+| API 5xx error rate | `0.0% (0/153)` | **`0.0% (0/143)`** |
+
+Live cloud bonus demonstrations on Render + Upstash (`verify_live_bonuses.py`):
+- **Rate Limiting:** `12` requests to `/api/support/ask` → `[200×10, 429, 429]` with `Retry-After: 49` and `RATE_LIMIT_EXCEEDED`.
+- **Surge Radius Expansion:** `8.0 km` rider matched outside `5.0 km` base radius; `GET /api/admin/dispatch` recorded `radius_expansions_count: 1`.
+- **Two-Order Route Batching:** Opposite-direction order rejected from batching; compatible northbound pair batched onto one `capacity=2` rider and delivered independently.
 
 *(Note: The full 100-rider / 300-order benchmark was executed on local Docker Compose PostgreSQL 16 + Redis 7 rather than the Render Free / Upstash Free cloud tier to avoid free-tier CPU/RAM throttling and command exhaustion.)*
 
@@ -231,4 +276,14 @@ TEST_POSTGRES_URL=postgresql+asyncpg://tomato:tomato@localhost:5432/tomato_live 
 ## Deployment Notes
 - **Railway / Render:** Deploy `backend/` (with `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`) and a second service for `python -m app.workers.dispatch_worker`, connected to managed PostgreSQL and Redis.
 - **Vercel:** Deploy `frontend/` with `VITE_API_BASE_URL` pointing to the backend URL.
-- **Known Limitations:** In-memory simulation state (`SimulationService`) is per-API-instance; for multi-replica admin simulation control, use the CLI `scripts/simulator.py` or back simulation state with Redis.
+- **Known Limitations:**
+  - In-memory simulation state (`SimulationService`) is per-API-instance; for multi-replica admin simulation control, use the CLI `scripts/simulator.py`.
+  - Route batching governs assignment compatibility; `calculate_eta_minutes` computes independent per-order Haversine ETAs rather than multi-stop waypoint ETAs.
+  - Replayed payment webhooks return `200 {"status": "already_processed"}` (idempotent acknowledgement) while blocking duplicate state changes via `payment_events.event_id UNIQUE`.
+  - Render Free sleeps when idle (~30–50s cold-start on first wake).
+
+---
+
+## AI Usage Log
+
+AI coding assistance was used to scaffold modules, draft tests, and prepare documentation alongside human architecture decisions, credential/cloud provisioning, debugging, and live verification. See the full [AI_USAGE_LOG.md](AI_USAGE_LOG.md) for the transparent phase-by-phase breakdown.

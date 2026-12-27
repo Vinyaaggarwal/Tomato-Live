@@ -6,6 +6,18 @@ from app.core.config import get_settings
 
 @pytest.mark.asyncio
 async def test_health_and_docs(client: AsyncClient) -> None:
+    root_resp = await client.get("/")
+    assert root_resp.status_code == 200
+    assert root_resp.json() == {
+        "service": "Tomato Live API",
+        "status": "online",
+        "description": "Real-time food delivery and intelligent rider dispatch backend",
+        "frontend": "https://tomato-live-olive.vercel.app",
+        "documentation": "https://tomato-live-4ba6.onrender.com/docs",
+        "health": "https://tomato-live-4ba6.onrender.com/health",
+        "github": "https://github.com/Vinyaaggarwal/Tomato-Live",
+    }
+
     resp = await client.get("/health")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"

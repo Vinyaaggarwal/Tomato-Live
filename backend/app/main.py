@@ -98,6 +98,18 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(app)
 
+    @app.get("/", tags=["Health"])
+    async def root() -> dict[str, str]:
+        return {
+            "service": "Tomato Live API",
+            "status": "online",
+            "description": "Real-time food delivery and intelligent rider dispatch backend",
+            "frontend": "https://tomato-live-olive.vercel.app",
+            "documentation": "https://tomato-live-4ba6.onrender.com/docs",
+            "health": "https://tomato-live-4ba6.onrender.com/health",
+            "github": "https://github.com/Vinyaaggarwal/Tomato-Live",
+        }
+
     @app.get("/health", tags=["Health"])
     async def health(db: AsyncSession = Depends(get_db)) -> JSONResponse:
         try:
