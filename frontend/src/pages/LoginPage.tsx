@@ -118,10 +118,10 @@ export const LoginPage: React.FC = () => {
 
         <div className="bg-slate-50 dark:bg-charcoal-800/60 rounded-2xl p-5 border border-slate-200/70 dark:border-slate-700/60">
           <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">
-            Demo Role Quick-Login
+            Explore Demo Portals
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-            Run <code className="px-1 py-0.5 rounded bg-slate-200 dark:bg-charcoal-700">scripts/seed.py</code> to populate these demo accounts:
+            Explore Tomato Live instantly. Select a demo role below to experience the platform without creating an account.
           </p>
           <div className="space-y-2.5">
             {DEMO_ACCOUNTS.map((acc) => {
@@ -140,11 +140,14 @@ export const LoginPage: React.FC = () => {
                     <div className="text-sm font-bold">{acc.role}</div>
                     <div className="text-xs text-slate-500 truncate">{acc.desc}</div>
                   </div>
-                  <span className="text-xs font-semibold text-tomato-500">Login →</span>
+                  <span className="text-xs font-semibold text-tomato-500">Try Demo →</span>
                 </button>
               );
             })}
           </div>
+          <p className="mt-4 text-[11px] text-center text-slate-400 dark:text-slate-500">
+            Demonstration environment with synthetic data.
+          </p>
         </div>
       </div>
     </div>
