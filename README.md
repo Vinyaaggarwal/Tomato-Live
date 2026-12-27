@@ -167,6 +167,11 @@ Run `python scripts/seed.py` (with backend running) to create demo accounts:
 ### 7. Evaluation Endpoint
 - `POST /api/eval/actors` (enabled when `EVAL_MODE=true`) creates real database riders, restaurants, and customers with valid JWT tokens.
 
+### 8. Bonus Engineering Features (Feature-Flagged)
+- **Distributed Rate Limiting (`ENABLE_RATE_LIMITING=true`):** Atomic Redis Lua script (`backend/app/core/rate_limiter.py`) limiting login/register by IP (`10/min`) and orders/locations/offers/support by actor ID (`60/min`, `10/min` for AI support), returning `429` with `Retry-After` while exempting `/health`, `/docs`, webhooks, and `/api/eval/actors`.
+- **Surge-Aware Dispatch (`ENABLE_SURGE_DISPATCH=true`):** Regional demand scoring (`backend/app/services/surge_service.py`) combining cached regional pending demand with wait-time fairness (`SURGE_WAIT_WEIGHT_PER_MIN=0.5`) and bounded radius expansion up to `SURGE_MAX_RADIUS_KM=12.0`.
+- **Two-Order Route Batching (`ENABLE_ROUTE_BATCHING=true`):** Haversine detour evaluation (`backend/app/services/batch_service.py`) comparing valid pickup-before-delivery sequences and rejecting batches exceeding `BATCH_MAX_PICKUP_DISTANCE_KM=2.0` or `BATCH_MAX_DETOUR_KM=3.0`.
+
 ---
 
 ## Simulation & Testing

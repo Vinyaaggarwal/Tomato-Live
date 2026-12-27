@@ -14,6 +14,7 @@ from app.models.rider import Rider
 from app.models.support import DelayClassification
 from app.models.user import User
 from app.services.location_service import get_rider_live_meta
+from app.services.surge_service import get_surge_metrics
 
 
 def _aware(dt: datetime) -> datetime:
@@ -84,6 +85,7 @@ async def get_dispatch_monitoring(db: AsyncSession) -> dict[str, Any]:
             if lat >= 0:
                 latencies.append(lat)
 
+    surge = await get_surge_metrics(db)
     return {
         "orders_waiting_dispatch": sum(
             1 for j in jobs if j.status in {DispatchJobStatus.PENDING, DispatchJobStatus.OFFERED}
@@ -93,7 +95,11 @@ async def get_dispatch_monitoring(db: AsyncSession) -> dict[str, Any]:
         "expired_offers": sum(1 for o in offers if o.status == OfferStatus.EXPIRED),
         "dispatch_attempts": sum(j.attempts for j in jobs),
         "assigned_riders": len({a.rider_id for a in assignments if a.status == "ACTIVE"}),
+        "batched_riders_active": sum(
+            1 for cnt in Counter(a.rider_id for a in assignments if a.status == "ACTIVE").values() if cnt >= 2
+        ),
         "avg_dispatch_latency_seconds": round(sum(latencies) / len(latencies), 2) if latencies else 0.0,
+        "surge": surge,
         "jobs": [
             {
                 "id": j.id,

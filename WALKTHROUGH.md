@@ -96,3 +96,20 @@ This document explains the core reliability, concurrency, geospatial, real-time 
 - `ask_support` in `backend/app/ai/support_agent.py` calls `_load_authorized_order(db, order_id, user)` **before** any tool or LLM invocation, preventing cross-customer data access.
 - When `LLM_API_KEY` is configured, it sends OpenAI-compatible tool definitions (`get_order_details`, `get_order_tracking`, `get_order_payment_status`, `get_order_delay_reason`) and pins `order_id` to the authorized order on every tool execution.
 - If `LLM_API_KEY` is unset or the LLM provider fails, `_build_grounded_fallback_answer` executes all four backend tools directly and formats a deterministic response from actual database/Redis values, persisting the delay classification (`DelayReason`) to `delay_classifications`.
+
+---
+
+## 11. Bonus Engineering Enhancements
+
+### Distributed Redis Rate Limiting (`backend/app/core/rate_limiter.py`)
+- Uses a single-key atomic Lua script (`INCR` + `EXPIRE` + `TTL`) in `enforce_rate_limit`, returning `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
+- Limits authenticated endpoints by actor ID (`order_create`, `rider_location`, `offer_accept`, `support_ask`) and unauthenticated `login`/`register` by client IP, while exempting `/health`, `/docs`, `/api/payments/webhook`, and `/api/eval/actors`. Fails open on Redis errors.
+
+### Surge-Aware Dispatch (`backend/app/services/surge_service.py`)
+- `get_regional_pending_counts` caches regional pending `READY` counts (~2.7 km grid cells) for `SURGE_CACHE_TTL_SECONDS` (10s).
+- `prioritize_order_ids_by_surge` ranks jobs by `demand_ratio + (wait_seconds / 60) * SURGE_WAIT_WEIGHT_PER_MIN`, preventing starvation of low-demand orders.
+- `process_dispatch_for_order` (`dispatch_service.py`) tries `DISPATCH_RADIUS_KM` first and expands up to `SURGE_MAX_RADIUS_KM` (12 km) when local supply is insufficient.
+
+### Two-Order Route Batching (`backend/app/services/batch_service.py`)
+- `evaluate_batch_compatibility` checks pickup proximity (`<= BATCH_MAX_PICKUP_DISTANCE_KM`, 2 km) and evaluates all valid pickup-before-delivery sequences (`P1->P2->D1->D2`, `P2->D1->D2`, etc.) using Haversine distance.
+- Rejects batches whose extra detour exceeds `BATCH_MAX_DETOUR_KM` (3 km) in both `process_dispatch_for_order` and `accept_offer` while preserving independent order IDs, tracking, and ETAs.

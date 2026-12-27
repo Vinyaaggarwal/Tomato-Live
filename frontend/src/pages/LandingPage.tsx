@@ -197,6 +197,16 @@ const ENGINEERING_FEATURES = [
     desc: "Groq-powered tool calls query live order, tracking, payment, and delay records with ownership enforcement and deterministic fallback.",
     icon: Bot,
   },
+  {
+    title: "Distributed Redis Rate Limiting",
+    desc: "Atomic Lua-script fixed-window limits protect auth, orders, and AI support with 429 Retry-After while exempting webhooks and eval hooks.",
+    icon: ShieldCheck,
+  },
+  {
+    title: "Surge-Aware & Route-Batched Dispatch",
+    desc: "Regional demand scoring prevents order starvation, expands search radius under supply crunch, and batches route-compatible two-order trips.",
+    icon: Zap,
+  },
 ];
 
 const TECH_STACK = [

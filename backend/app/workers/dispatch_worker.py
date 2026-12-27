@@ -16,6 +16,7 @@ from app.services.dispatch_service import (
     publish_pending_outbox_events,
     recover_pending_dispatch_jobs,
 )
+from app.services.surge_service import prioritize_order_ids_by_surge
 
 logger = logging.getLogger(__name__)
 
@@ -103,14 +104,27 @@ async def run_worker_cycle(redis: aioredis.Redis, include_reclaim: bool = True) 
         logger.warning("Stream read error: %s", exc)
         messages = []
 
+    stream_items: list[tuple[str, str]] = []
     for _, entries in messages:
         for msg_id, fields in entries:
             order_id = fields.get("order_id")
             if order_id:
-                async with session_factory() as db:
-                    await process_dispatch_for_order(db, redis, order_id)
-                    work_done += 1
-            await redis.xack(DISPATCH_STREAM_KEY, DISPATCH_GROUP_NAME, msg_id)
+                stream_items.append((msg_id, order_id))
+            else:
+                await redis.xack(DISPATCH_STREAM_KEY, DISPATCH_GROUP_NAME, msg_id)
+
+    if stream_items:
+        async with session_factory() as db:
+            ordered_ids = await prioritize_order_ids_by_surge(db, [oid for _, oid in stream_items])
+        msg_by_order = {oid: mid for mid, oid in stream_items}
+        for oid in ordered_ids:
+            async with session_factory() as db:
+                await process_dispatch_for_order(db, redis, oid)
+                work_done += 1
+            if oid in msg_by_order:
+                await redis.xack(DISPATCH_STREAM_KEY, DISPATCH_GROUP_NAME, msg_by_order[oid])
+        for mid, _ in stream_items:
+            await redis.xack(DISPATCH_STREAM_KEY, DISPATCH_GROUP_NAME, mid)
 
     # 4. Expire timed-out offers and recover pending jobs
     async with session_factory() as db:

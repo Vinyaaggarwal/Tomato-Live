@@ -154,6 +154,14 @@ export const AdminDispatch: React.FC = () => {
           <p className="text-xs text-slate-500 uppercase">Avg Dispatch Latency</p>
           <p className="text-2xl font-bold mt-1">{disp?.avg_dispatch_latency_seconds ?? 0}s</p>
         </div>
+        {disp?.surge && (
+          <div className="bg-white dark:bg-charcoal-900 p-4 rounded-2xl border border-orange-200 dark:border-orange-900/50 col-span-2 lg:col-span-4 flex flex-wrap gap-6 text-xs">
+            <span><strong>Surge Dispatch:</strong> {disp.surge.surge_enabled ? "Enabled" : "Disabled"}</span>
+            <span><strong>Active Surge Regions:</strong> {disp.surge.active_surge_regions}</span>
+            <span><strong>Radius Expansions:</strong> {disp.surge.radius_expansions_count}</span>
+            <span><strong>Max Demand Ratio:</strong> {disp.surge.max_demand_ratio}x</span>
+          </div>
+        )}
       </div>
 
       <div className="bg-white dark:bg-charcoal-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 overflow-x-auto">

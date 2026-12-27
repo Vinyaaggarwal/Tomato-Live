@@ -18,10 +18,19 @@ from app.models.restaurant import Restaurant
 from app.models.rider import Rider
 from app.models.user import User, UserRole
 from app.schemas.rider import OfferAcceptResponse, OfferOut
+from app.services.batch_service import evaluate_batch_compatibility
 from app.services.location_service import (
     RIDER_META_PREFIX,
     TRACK_CHANNEL_PREFIX,
     find_nearby_online_riders,
+    get_rider_live_meta,
+)
+from app.services.surge_service import (
+    calculate_demand_score,
+    get_search_radii_km,
+    get_surge_state,
+    prioritize_order_ids_by_surge,
+    region_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -132,16 +141,25 @@ async def process_dispatch_for_order(
     ).scalars().all()
     excluded_rider_ids = set(prior_offers)
 
-    nearby = await find_nearby_online_riders(
-        redis,
-        lat=restaurant.lat,
-        lng=restaurant.lng,
-        radius_km=settings.DISPATCH_RADIUS_KM,
-    )
-    candidate_ids = [rid for rid, _ in nearby if rid not in excluded_rider_ids]
-
     chosen_rider: Rider | None = None
-    if candidate_ids:
+    surge_state = get_surge_state()
+    radii = get_search_radii_km()
+    used_expanded_radius = False
+    base_nearby_count = 0
+
+    for idx, radius_km in enumerate(radii):
+        nearby = await find_nearby_online_riders(
+            redis,
+            lat=restaurant.lat,
+            lng=restaurant.lng,
+            radius_km=radius_km,
+        )
+        if idx == 0:
+            base_nearby_count = len(nearby)
+        candidate_ids = [rid for rid, _ in nearby if rid not in excluded_rider_ids]
+        if not candidate_ids:
+            continue
+
         riders_rows = (
             await db.execute(
                 select(Rider).where(
@@ -152,9 +170,56 @@ async def process_dispatch_for_order(
         ).scalars().all()
         riders_by_id = {r.id: r for r in riders_rows}
         for rid in candidate_ids:
-            if rid in riders_by_id:
-                chosen_rider = riders_by_id[rid]
+            cand = riders_by_id.get(rid)
+            if cand is None:
+                continue
+            if cand.active_assignments_count == 0:
+                chosen_rider = cand
+                if idx > 0:
+                    used_expanded_radius = True
                 break
+            if settings.ENABLE_ROUTE_BATCHING and cand.active_assignments_count < settings.BATCH_MAX_ORDERS:
+                existing_order = (
+                    await db.execute(
+                        select(Order).where(
+                            Order.assigned_rider_id == cand.id,
+                            Order.status.in_([OrderStatus.READY, OrderStatus.PICKED_UP]),
+                        )
+                    )
+                ).scalars().first()
+                if existing_order is not None:
+                    existing_rest = (
+                        await db.execute(select(Restaurant).where(Restaurant.id == existing_order.restaurant_id))
+                    ).scalar_one_or_none()
+                    if existing_rest is not None:
+                        meta = await get_rider_live_meta(redis, cand.id)
+                        r_pos = (
+                            (float(meta["lat"]), float(meta["lng"]))
+                            if "lat" in meta and "lng" in meta
+                            else None
+                        )
+                        eval_res = evaluate_batch_compatibility(
+                            r_pos, existing_order, existing_rest, order, restaurant
+                        )
+                        if not eval_res.compatible:
+                            continue
+                chosen_rider = cand
+                if idx > 0:
+                    used_expanded_radius = True
+                break
+        if chosen_rider is not None:
+            break
+
+    if settings.ENABLE_SURGE_DISPATCH:
+        regional_counts = await surge_state.get_regional_pending_counts(db)
+        pending_cnt = regional_counts.get(region_key(restaurant.lat, restaurant.lng), 1)
+        ratio, _ = calculate_demand_score(pending_cnt, base_nearby_count, 0.0)
+        if ratio > surge_state.max_demand_ratio_seen:
+            surge_state.max_demand_ratio_seen = ratio
+        if ratio >= settings.SURGE_DEMAND_RATIO_THRESHOLD:
+            surge_state.surge_prioritized_dispatches += 1
+        if used_expanded_radius:
+            surge_state.radius_expansions_count += 1
 
     if chosen_rider is None:
         job.status = DispatchJobStatus.PENDING
@@ -216,12 +281,18 @@ async def recover_pending_dispatch_jobs(db: AsyncSession, redis: aioredis.Redis)
         )
     ).scalars().all()
 
-    processed = 0
-    for job in jobs:
-        if job.next_retry_at is None or _ensure_aware(job.next_retry_at) <= now:
-            await process_dispatch_for_order(db, redis, job.order_id)
-            processed += 1
-    return processed
+    due_order_ids = [
+        job.order_id
+        for job in jobs
+        if job.next_retry_at is None or _ensure_aware(job.next_retry_at) <= now
+    ]
+    if not due_order_ids:
+        return 0
+
+    ordered_ids = await prioritize_order_ids_by_surge(db, due_order_ids)
+    for oid in ordered_ids:
+        await process_dispatch_for_order(db, redis, oid)
+    return len(ordered_ids)
 
 
 async def get_rider_offers(db: AsyncSession, rider_id: str, user: User) -> list[OfferOut]:
@@ -317,6 +388,36 @@ async def accept_offer(
 
     if rider.active_assignments_count >= rider.capacity:
         raise AppError("RIDER_CAPACITY_EXCEEDED", "Rider has reached maximum active delivery capacity", status.HTTP_409_CONFLICT)
+
+    settings = get_settings()
+    if settings.ENABLE_ROUTE_BATCHING and rider.active_assignments_count >= 1:
+        if rider.active_assignments_count >= settings.BATCH_MAX_ORDERS:
+            raise AppError("BATCH_LIMIT_EXCEEDED", "Rider has reached maximum batch size", status.HTTP_409_CONFLICT)
+        existing_order = (
+            await db.execute(
+                select(Order).where(
+                    Order.assigned_rider_id == rider.id,
+                    Order.status.in_([OrderStatus.READY, OrderStatus.PICKED_UP]),
+                )
+            )
+        ).scalars().first()
+        if existing_order is not None:
+            existing_rest = (
+                await db.execute(select(Restaurant).where(Restaurant.id == existing_order.restaurant_id))
+            ).scalar_one_or_none()
+            new_rest = (
+                await db.execute(select(Restaurant).where(Restaurant.id == order.restaurant_id))
+            ).scalar_one_or_none()
+            if existing_rest is not None and new_rest is not None:
+                meta = await get_rider_live_meta(redis, rider.id)
+                r_pos = (float(meta["lat"]), float(meta["lng"])) if "lat" in meta and "lng" in meta else None
+                eval_res = evaluate_batch_compatibility(r_pos, existing_order, existing_rest, order, new_rest)
+                if not eval_res.compatible:
+                    raise AppError(
+                        "BATCH_ROUTE_INCOMPATIBLE",
+                        f"Order is not route-compatible with active delivery ({eval_res.reason}: detour {eval_res.detour_km} km)",
+                        status.HTTP_409_CONFLICT,
+                    )
 
     # Atomic conditional UPDATEs guarantee safety even on databases without FOR UPDATE (e.g. SQLite)
     order_upd = await db.execute(

@@ -75,10 +75,31 @@ class InMemoryRedis:
     def __init__(self) -> None:
         self._geo: dict[str, dict[str, tuple[float, float]]] = defaultdict(dict)
         self._hashes: dict[str, dict[str, str]] = defaultdict(dict)
+        self._counters: dict[str, int] = {}
         self._expiries: dict[str, float] = {}
         self._streams: dict[str, list[tuple[str, dict[str, str]]]] = defaultdict(list)
         self._stream_cursors: dict[tuple[str, str], int] = defaultdict(int)
         self._subscribers: dict[str, list[asyncio.Queue[dict[str, Any]]]] = defaultdict(list)
+        self._lock = asyncio.Lock()
+
+    async def eval(self, script: str, numkeys: int, *keys_and_args: Any) -> list[int]:
+        """Atomic in-memory execution for the fixed-window rate limiter Lua script."""
+        if numkeys < 1 or len(keys_and_args) < 2:
+            raise ValueError("Invalid eval arguments")
+        key = str(keys_and_args[0])
+        window_seconds = int(keys_and_args[1])
+        async with self._lock:
+            now = time.time()
+            exp = self._expiries.get(key)
+            if exp is not None and now >= exp:
+                self._counters.pop(key, None)
+                self._expiries.pop(key, None)
+            current = self._counters.get(key, 0) + 1
+            self._counters[key] = current
+            if current == 1:
+                self._expiries[key] = now + window_seconds
+            ttl = max(1, int(self._expiries[key] - now + 0.999))
+            return [current, ttl]
 
     def pipeline(self) -> InMemoryPipeline:
         return InMemoryPipeline(self)
