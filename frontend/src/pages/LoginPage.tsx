@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Flame, ShoppingBag, Store, Bike, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Flame, ShoppingBag, Store, Bike, ShieldCheck } from "lucide-react";
 import { getHomeRouteForRole, useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { extractErrorMessage } from "../services/api";
@@ -53,6 +53,13 @@ export const LoginPage: React.FC = () => {
     <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-tomato-50 via-white to-orange-50 dark:from-charcoal-950 dark:via-charcoal-900 dark:to-charcoal-950">
       <div className="w-full max-w-4xl grid md:grid-cols-2 gap-6 bg-white dark:bg-charcoal-900 rounded-3xl shadow-xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8">
         <div>
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-tomato-500 transition-colors mb-4"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Home
+          </Link>
           <div className="flex items-center gap-2.5 font-bold text-2xl mb-2">
             <span className="w-10 h-10 rounded-xl bg-tomato-500 text-white flex items-center justify-center">
               <Flame className="w-6 h-6" />

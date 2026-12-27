@@ -2,6 +2,12 @@
 
 **Tomato Live** is a production-quality, full-stack real-time food delivery, rider dispatch, order management, and live tracking platform designed to handle **50,000+ orders/day**, prevent duplicate rider assignments under concurrency, and stream live delivery updates via Server-Sent Events (SSE).
 
+### Live Deployment URLs
+- **Frontend (Vercel):** https://tomato-live-olive.vercel.app
+- **Backend API (Render):** https://tomato-live-4ba6.onrender.com
+- **Swagger / OpenAPI Docs:** https://tomato-live-4ba6.onrender.com/docs
+- **GitHub Repository:** https://github.com/Vinyaaggarwal/Tomato-Live
+
 ---
 
 ## Architecture Diagram
@@ -187,7 +193,23 @@ Configuration: `100` riders (`capacity=2`, `10%` offline), `10` restaurants, `30
 | Max READY→accept latency | `39,158.76 ms` | `23,779.60 ms` (`-39.3%`) |
 | API 5xx error rate | `0.0% (0/3,461)` | `0.0% (0/3,461)` |
 
-*(Note: Cloud deployment verification has not been executed yet; these numbers are from the local Docker Compose PostgreSQL 16 + Redis 7 stack.)*
+*(Note: These numbers are from the local Docker Compose PostgreSQL 16 + Redis 7 + independent worker stack.)*
+
+### Verified Live Cloud Benchmark (Render Free + Neon PostgreSQL + Upstash Redis TLS + Embedded Worker)
+Configuration: `5` riders (`capacity=2`, `10%` offline), `2` restaurants, `10` customers, `10` orders over `10s` generation window.
+
+| Metric | `poll_interval=15.0s` | `poll_interval=5.0s` |
+| :--- | :--- | :--- |
+| Wall-clock duration | `44s` | `45s` |
+| Total orders created / paid / delivered | `10 / 10 / 10` | `10 / 10 / 10` |
+| Duplicate assignments | `0` | `0` |
+| Capacity violations | `0` | `0` |
+| Avg READY→offer latency | `17,425.70 ms` (P95 `23,959.84 ms`) | `11,865.88 ms` (P95 `16,837.85 ms`) |
+| Avg READY→accept latency | `18,221.28 ms` (P95 `24,613.06 ms`) | `14,253.74 ms` (P95 `19,720.73 ms`) |
+| Max READY→accept latency | `26,518.25 ms` | `26,508.01 ms` |
+| API 5xx error rate | `0.0% (0/153)` | `0.0% (0/148)` |
+
+*(Note: The full 100-rider / 300-order benchmark was executed on local Docker Compose PostgreSQL 16 + Redis 7 rather than the Render Free / Upstash Free cloud tier to avoid free-tier CPU/RAM throttling and command exhaustion.)*
 
 ### Run Backend Test Suite
 ```bash

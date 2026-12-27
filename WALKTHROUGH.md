@@ -2,6 +2,16 @@
 
 This document explains the core reliability, concurrency, geospatial, real-time streaming, and AI grounding mechanisms in **Tomato Live**, with exact references to the source files and functions.
 
+## Actual Deployed Cloud Architecture
+
+- **Frontend:** Vercel React + TypeScript + Vite SPA (`https://tomato-live-olive.vercel.app`) with SPA rewrites (`frontend/vercel.json`).
+- **Backend + Embedded Async Worker:** Single Render Free Docker web service (`https://tomato-live-4ba6.onrender.com`, `backend/Dockerfile` → `backend/start.sh` running `alembic upgrade head && exec uvicorn app.main:app`). `RUN_EMBEDDED_WORKER=true` starts `_embedded_worker_loop` (`backend/app/main.py`) with `WORKER_POLL_INTERVAL_SECONDS=5.0` and exponential failure backoff.
+- **Database:** Neon PostgreSQL (`DATABASE_URL` with `?ssl=require` for `asyncpg`, `SYNC_DATABASE_URL` with `?sslmode=require` for Alembic/`psycopg`).
+- **Redis:** Upstash Redis over TLS (`rediss://`) for GEO, Streams, TTL hashes, and SSE Pub/Sub.
+- **AI Support:** Groq OpenAI-compatible API (`openai/gpt-oss-120b`) with tool calling and deterministic fallback.
+
+*(For local Docker Compose, the dispatch worker runs as an independent `worker` container with `RUN_EMBEDDED_WORKER=false`.)*
+
 ---
 
 ## 1. How Duplicate Assignments Are Prevented
